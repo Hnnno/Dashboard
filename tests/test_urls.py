@@ -151,6 +151,25 @@ def test_resolve_connect_targets_returns_every_address(urls, monkeypatch):
 
 
 @pytest.mark.parametrize("urls", [api_urls, etl_urls], ids=["api", "etl"])
+def test_pinned_request_reuses_already_resolved_ip_without_dns(urls, monkeypatch):
+    monkeypatch.delenv("ALLOW_PRIVATE_URLS", raising=False)
+
+    def boom(*_a, **_k):
+        raise AssertionError("no debería volver a resolver DNS")
+
+    monkeypatch.setattr(urls.socket, "getaddrinfo", boom)
+    pinned, headers, extensions = urls.pinned_request(
+        "https://public.example/status",
+        ip="8.8.8.8",
+        hostname="public.example",
+        port=443,
+    )
+    assert pinned == "https://8.8.8.8/status"
+    assert headers["Host"] == "public.example"
+    assert extensions["sni_hostname"] == "public.example"
+
+
+@pytest.mark.parametrize("urls", [api_urls, etl_urls], ids=["api", "etl"])
 def test_database_url_escapes_reserved_credentials(urls, monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("POSTGRES_USER", "up@time")

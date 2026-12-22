@@ -175,15 +175,28 @@ def resolve_connect_target(url: str) -> tuple[str, str, int]:
     return hostname, ips[0], port
 
 
-def pinned_request(url: str, ip: str | None = None) -> tuple[str, dict[str, str], dict[str, str]]:
-    """URL con la IP ya resuelta, más Host/SNI del nombre original en ASCII."""
-    hostname, ips, port = resolve_connect_targets(url)
-    chosen = ip or ips[0]
-    if chosen not in ips:
-        raise UrlNotAllowed("La IP no pertenece al destino resuelto")
+def pinned_request(
+    url: str,
+    ip: str | None = None,
+    hostname: str | None = None,
+    port: int | None = None,
+) -> tuple[str, dict[str, str], dict[str, str]]:
+    """URL con la IP ya resuelta, más Host/SNI del nombre original en ASCII.
+
+    Si el caller ya resolvió el destino, reutiliza esa IP y no vuelve a
+    consultar DNS: un cambio normal de respuesta no debe marcar el host caído.
+    """
+    if ip is None or hostname is None or port is None:
+        hostname, ips, port = resolve_connect_targets(url)
+        ip = ip or ips[0]
+        if ip not in ips:
+            raise UrlNotAllowed("La IP no pertenece al destino resuelto")
+    elif not allow_private_urls() and is_blocked_ip(ip):
+        raise UrlNotAllowed("La URL apunta a una dirección privada o reservada")
+
     parts = urlparse(url)
     scheme = (parts.scheme or "").lower()
-    ip_host = _host_for_netloc(chosen)
+    ip_host = _host_for_netloc(ip)
     default_port = 443 if scheme == "https" else 80
     netloc = ip_host if port == default_port else f"{ip_host}:{port}"
     if parts.username:

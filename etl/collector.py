@@ -55,18 +55,24 @@ def check_http(url: str, timeout: float) -> tuple[int | None, float | None, str 
     """Devuelve (status, ttfb_ms, error). El TTFB se mide hasta recibir los headers
     e incluye DNS, conexión TCP y handshake TLS (y redirecciones, si las hay)."""
     start = time.perf_counter()
+    deadline = start + timeout
     current = url
     last_error: Exception | None = None
     try:
         for _ in range(MAX_REDIRECTS + 1):
-            _hostname, ips, _port = resolve_connect_targets(current)
+            hostname, ips, port = resolve_connect_targets(current)
             hop_done = False
             for ip in ips:
-                pinned, extra_headers, extensions = pinned_request(current, ip=ip)
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    return None, None, "TimeoutException: timed out"
+                pinned, extra_headers, extensions = pinned_request(
+                    current, ip=ip, hostname=hostname, port=port
+                )
                 # Cliente nuevo por salto e IP: el pool no reutiliza TLS de otro Host/SNI.
                 try:
                     with httpx.Client(
-                        timeout=timeout,
+                        timeout=remaining,
                         follow_redirects=False,
                         headers={"User-Agent": USER_AGENT},
                         limits=httpx.Limits(max_keepalive_connections=0),
@@ -112,9 +118,14 @@ def ssl_expiry(url: str, timeout: float) -> datetime | None:
         hostname, ips, port = resolve_connect_targets(url)
         ctx = ssl.create_default_context()
         last_exc: Exception | None = None
+        deadline = time.perf_counter() + timeout
         for ip in ips:
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                last_exc = TimeoutError("tls lookup timed out")
+                break
             try:
-                with socket.create_connection((ip, port), timeout=timeout) as sock:
+                with socket.create_connection((ip, port), timeout=remaining) as sock:
                     with ctx.wrap_socket(sock, server_hostname=hostname) as tls:
                         cert = tls.getpeercert()
                 expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notAfter"]), tz=timezone.utc)
