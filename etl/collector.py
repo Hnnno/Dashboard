@@ -73,16 +73,17 @@ def check_http(url: str, timeout: float) -> tuple[int | None, float | None, str 
             hostname, ips, port = resolve_connect_targets(current)
             hop_done = False
             for index, ip in enumerate(ips):
-                remaining = _attempt_timeout(deadline, len(ips) - index)
-                if remaining <= 0:
+                remaining = deadline - time.perf_counter()
+                connect_timeout = _attempt_timeout(deadline, len(ips) - index)
+                if remaining <= 0 or connect_timeout <= 0:
                     return None, None, "TimeoutException: timed out"
                 pinned, extra_headers, extensions = pinned_request(
                     current, ip=ip, hostname=hostname, port=port
                 )
-                # Cliente nuevo por salto e IP: el pool no reutiliza TLS de otro Host/SNI.
+                # Connect corto para poder probar otra IP; read usa el timeout configurado.
                 try:
                     with httpx.Client(
-                        timeout=remaining,
+                        timeout=httpx.Timeout(remaining, connect=connect_timeout),
                         follow_redirects=False,
                         headers={"User-Agent": USER_AGENT},
                         limits=httpx.Limits(max_keepalive_connections=0),
