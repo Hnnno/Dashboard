@@ -51,6 +51,16 @@ def _ssl_cache_ttl(expires: datetime | None) -> float:
     return SSL_TTL if expires is not None else SSL_FAIL_TTL
 
 
+def _attempt_timeout(deadline: float, attempts_left: int) -> float:
+    """Reparte el tiempo restante para que un IP caído no agote el fallback."""
+    remaining = deadline - time.perf_counter()
+    if remaining <= 0:
+        return 0.0
+    if attempts_left <= 1:
+        return remaining
+    return remaining / attempts_left
+
+
 def check_http(url: str, timeout: float) -> tuple[int | None, float | None, str | None]:
     """Devuelve (status, ttfb_ms, error). El TTFB se mide hasta recibir los headers
     e incluye DNS, conexión TCP y handshake TLS (y redirecciones, si las hay)."""
@@ -62,8 +72,8 @@ def check_http(url: str, timeout: float) -> tuple[int | None, float | None, str 
         for _ in range(MAX_REDIRECTS + 1):
             hostname, ips, port = resolve_connect_targets(current)
             hop_done = False
-            for ip in ips:
-                remaining = deadline - time.perf_counter()
+            for index, ip in enumerate(ips):
+                remaining = _attempt_timeout(deadline, len(ips) - index)
                 if remaining <= 0:
                     return None, None, "TimeoutException: timed out"
                 pinned, extra_headers, extensions = pinned_request(
@@ -119,8 +129,8 @@ def ssl_expiry(url: str, timeout: float) -> datetime | None:
         ctx = ssl.create_default_context()
         last_exc: Exception | None = None
         deadline = time.perf_counter() + timeout
-        for ip in ips:
-            remaining = deadline - time.perf_counter()
+        for index, ip in enumerate(ips):
+            remaining = _attempt_timeout(deadline, len(ips) - index)
             if remaining <= 0:
                 last_exc = TimeoutError("tls lookup timed out")
                 break

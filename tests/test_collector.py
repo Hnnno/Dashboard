@@ -92,3 +92,10 @@ def test_tick_logs_and_swallows_errors(monkeypatch, caplog):
 
 def test_httpx_invalid_url_is_not_an_http_error():
     assert not issubclass(httpx.InvalidURL, httpx.HTTPError)
+
+
+def test_attempt_timeout_leaves_budget_for_later_addresses(monkeypatch):
+    monkeypatch.setattr(collector.time, "perf_counter", lambda: 100.0)
+    assert collector._attempt_timeout(110.0, 2) == 5.0
+    assert collector._attempt_timeout(110.0, 1) == 10.0
+    assert collector._attempt_timeout(100.0, 2) == 0.0
