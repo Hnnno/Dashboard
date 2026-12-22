@@ -5,7 +5,7 @@ CREATE TABLE sources (
     url              TEXT        NOT NULL UNIQUE,
     expected_status  INT         NOT NULL DEFAULT 200,
     interval_seconds INT         NOT NULL DEFAULT 60 CHECK (interval_seconds >= 15),
-    timeout_seconds  INT         NOT NULL DEFAULT 10,
+    timeout_seconds  INT         NOT NULL DEFAULT 10 CHECK (timeout_seconds BETWEEN 1 AND 60),
     active           BOOLEAN     NOT NULL DEFAULT TRUE,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );

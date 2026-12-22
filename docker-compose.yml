@@ -2,17 +2,17 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: uptime
-      POSTGRES_PASSWORD: uptime
-      POSTGRES_DB: uptime
+      POSTGRES_USER: ${POSTGRES_USER:-uptime}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uptime}
+      POSTGRES_DB: ${POSTGRES_DB:-uptime}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./db/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U uptime"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -20,7 +20,8 @@ services:
   collector:
     build: ./etl
     environment:
-      DATABASE_URL: postgresql://uptime:uptime@db:5432/uptime
+      DATABASE_URL: postgresql://${POSTGRES_USER:-uptime}:${POSTGRES_PASSWORD:-uptime}@db:5432/${POSTGRES_DB:-uptime}
+      ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
     depends_on:
       db:
         condition: service_healthy
@@ -29,7 +30,9 @@ services:
   api:
     build: ./api
     environment:
-      DATABASE_URL: postgresql://uptime:uptime@db:5432/uptime
+      DATABASE_URL: postgresql://${POSTGRES_USER:-uptime}:${POSTGRES_PASSWORD:-uptime}@db:5432/${POSTGRES_DB:-uptime}
+      ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
+      API_KEY: ${API_KEY:-}
     ports:
       - "8000:8000"
     depends_on:
