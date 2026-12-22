@@ -21,7 +21,8 @@ el panel o con `POST /api/sources`.
 
 Copiá `.env.example` a `.env` si querés cambiar credenciales u opciones. Compose
 usa valores de desarrollo (`uptime`/`uptime`) si no hay `.env`. Postgres queda
-publicado solo en `127.0.0.1:5432`.
+publicado solo en `127.0.0.1:5432`. Las credenciales con `@`, `/` u otros
+caracteres reservados se escapan al armar el DSN.
 
 ## Seguridad
 
@@ -30,7 +31,8 @@ publicado solo en `127.0.0.1:5432`.
   redirecciones. Para probar servicios internos: `ALLOW_PRIVATE_URLS=true`.
 - Si definís `API_KEY`, `POST /api/sources` y `DELETE /api/sources/{id}` piden el
   header `X-API-Key`. Sin esa variable las mutaciones siguen abiertas, como en
-  desarrollo local. El panel de Next.js reenvía la misma `API_KEY` del entorno.
+  desarrollo local. El panel de Next.js reenvía la misma `API_KEY`. Si arrancás
+  Next desde `web/`, alcanza con el `.env` de la raíz: `next.config.mjs` lo lee.
 - Las URLs se normalizan (origen sin barra final) para que
   `https://example.com` y `https://example.com/` no se dupliquen.
 

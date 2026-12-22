@@ -4,7 +4,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import socket
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 ALLOWED_SCHEMES = {"http", "https"}
 
@@ -15,6 +15,28 @@ class UrlNotAllowed(ValueError):
 
 def allow_private_urls() -> bool:
     return os.getenv("ALLOW_PRIVATE_URLS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def database_url() -> str:
+    """DSN explícito, o uno armado con credenciales escapadas para URI."""
+    explicit = os.getenv("DATABASE_URL")
+    if explicit:
+        return explicit
+    user = quote(os.getenv("POSTGRES_USER", "uptime"), safe="")
+    password = quote(os.getenv("POSTGRES_PASSWORD", "uptime"), safe="")
+    host = os.getenv("PGHOST") or os.getenv("POSTGRES_HOST") or "localhost"
+    port = os.getenv("PGPORT", "5432")
+    dbname = quote(os.getenv("POSTGRES_DB", "uptime"), safe="")
+    return f"postgresql://{user}:{password}@{host}:{port}/{dbname}"
+
+
+def _host_for_netloc(hostname: str) -> str:
+    try:
+        if ipaddress.ip_address(hostname).version == 6:
+            return f"[{hostname}]"
+    except ValueError:
+        pass
+    return hostname
 
 
 def normalize_url(url: str) -> str:
@@ -29,10 +51,11 @@ def normalize_url(url: str) -> str:
 
     default_port = 443 if scheme == "https" else 80 if scheme == "http" else None
     port = parts.port
+    host = _host_for_netloc(hostname)
     if port and port != default_port:
-        netloc = f"{hostname}:{port}"
+        netloc = f"{host}:{port}"
     else:
-        netloc = hostname
+        netloc = host
 
     if parts.username:
         userinfo = parts.username
@@ -45,6 +68,10 @@ def normalize_url(url: str) -> str:
         path = ""
 
     return urlunparse((scheme, netloc, path, "", parts.query, ""))
+
+
+def same_monitor_url(left: str, right: str) -> bool:
+    return normalize_url(left) == normalize_url(right)
 
 
 def _as_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
@@ -101,3 +128,55 @@ def assert_url_allowed(url: str) -> None:
     for ip in resolve_host_ips(hostname):
         if is_blocked_ip(ip):
             raise UrlNotAllowed("La URL apunta a una dirección privada o reservada")
+
+
+def resolve_connect_target(url: str) -> tuple[str, str, int]:
+    """Resuelve y valida el destino; devuelve (hostname, ip, puerto) para conectar a la IP."""
+    parts = urlparse(url)
+    scheme = (parts.scheme or "").lower()
+    hostname = parts.hostname
+    if scheme not in ALLOWED_SCHEMES or not hostname:
+        raise UrlNotAllowed("Solo se permiten URLs http:// o https://")
+    port = parts.port or (443 if scheme == "https" else 80)
+
+    if allow_private_urls():
+        try:
+            ipaddress.ip_address(hostname)
+            return hostname, hostname, port
+        except ValueError:
+            return hostname, resolve_host_ips(hostname)[0], port
+
+    assert_url_allowed(url)
+    try:
+        ipaddress.ip_address(hostname)
+        return hostname, hostname, port
+    except ValueError:
+        ips = resolve_host_ips(hostname)
+        for ip in ips:
+            if is_blocked_ip(ip):
+                raise UrlNotAllowed("La URL apunta a una dirección privada o reservada")
+        return hostname, ips[0], port
+
+
+def pinned_request(url: str) -> tuple[str, dict[str, str], dict[str, str]]:
+    """URL con la IP ya resuelta, más Host/SNI del nombre original."""
+    hostname, ip, port = resolve_connect_target(url)
+    parts = urlparse(url)
+    scheme = (parts.scheme or "").lower()
+    ip_host = _host_for_netloc(ip)
+    default_port = 443 if scheme == "https" else 80
+    netloc = ip_host if port == default_port else f"{ip_host}:{port}"
+    if parts.username:
+        userinfo = parts.username
+        if parts.password is not None:
+            userinfo += f":{parts.password}"
+        netloc = f"{userinfo}@{netloc}"
+    path = parts.path or "/"
+    pinned = urlunparse((scheme, netloc, path, "", parts.query, ""))
+
+    header_host = _host_for_netloc(hostname)
+    if parts.port and parts.port != default_port:
+        header_host = f"{header_host}:{parts.port}"
+    headers = {"Host": header_host}
+    extensions = {"sni_hostname": hostname} if scheme == "https" else {}
+    return pinned, headers, extensions

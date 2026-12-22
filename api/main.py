@@ -10,9 +10,9 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
-from urls import UrlNotAllowed, assert_url_allowed, normalize_url
+from urls import UrlNotAllowed, assert_url_allowed, database_url, normalize_url, same_monitor_url
 
-pool = ConnectionPool(os.environ["DATABASE_URL"], kwargs={"row_factory": dict_row}, open=False)
+pool = ConnectionPool(database_url(), kwargs={"row_factory": dict_row}, open=False)
 
 STALE_FACTOR = 3  # sin chequeo en 3× interval_seconds → datos viejos
 
@@ -49,7 +49,7 @@ def require_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Ke
     if not expected:
         return
     provided = x_api_key or ""
-    if len(provided) != len(expected) or not secrets.compare_digest(provided, expected):
+    if not secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(401, "API key inválida o ausente")
 
 
@@ -134,6 +134,9 @@ def create_source(body: SourceIn):
         raise HTTPException(400, str(exc)) from exc
     try:
         with pool.connection() as conn:
+            existing = conn.execute("SELECT url FROM sources").fetchall()
+            if any(same_monitor_url(row["url"], url) for row in existing):
+                raise HTTPException(409, "Esa URL ya está monitoreada")
             return conn.execute(
                 """INSERT INTO sources (name, url, expected_status, interval_seconds, timeout_seconds)
                    VALUES (%s, %s, %s, %s, %s) RETURNING *""",

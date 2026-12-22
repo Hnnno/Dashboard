@@ -17,7 +17,7 @@ def _https_cert(monkeypatch, not_after: str = "Jan  1 00:00:00 2030 GMT"):
     ctx = MagicMock()
     ctx.wrap_socket.return_value = tls
 
-    monkeypatch.setattr(collector, "assert_url_allowed", lambda _url: None)
+    monkeypatch.setattr(collector, "resolve_connect_target", lambda _url: ("example.com", "1.1.1.1", 443))
     monkeypatch.setattr(collector.ssl, "create_default_context", lambda: ctx)
     create = MagicMock(return_value=sock)
     monkeypatch.setattr(collector.socket, "create_connection", create)
@@ -47,7 +47,7 @@ def test_ssl_success_is_cached_for_full_ttl(monkeypatch):
 
 def test_ssl_failure_uses_short_negative_ttl(monkeypatch):
     collector.clear_ssl_cache()
-    monkeypatch.setattr(collector, "assert_url_allowed", lambda _url: None)
+    monkeypatch.setattr(collector, "resolve_connect_target", lambda _url: ("example.com", "1.1.1.1", 443))
     create = MagicMock(side_effect=OSError("tls down"))
     monkeypatch.setattr(collector.socket, "create_connection", create)
     now = {"t": 5_000.0}

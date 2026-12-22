@@ -58,6 +58,14 @@ def test_api_key_required_when_set(monkeypatch):
     assert wrong.value.status_code == 401
 
 
+def test_api_key_accepts_non_ascii(monkeypatch):
+    monkeypatch.setenv("API_KEY", "clave-ñ")
+    require_api_key("clave-ñ")
+    with pytest.raises(HTTPException) as wrong:
+        require_api_key("otra")
+    assert wrong.value.status_code == 401
+
+
 def test_create_source_rejects_private_url_without_db(monkeypatch):
     monkeypatch.delenv("ALLOW_PRIVATE_URLS", raising=False)
     monkeypatch.delenv("API_KEY", raising=False)

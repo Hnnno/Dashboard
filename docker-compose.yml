@@ -20,7 +20,10 @@ services:
   collector:
     build: ./etl
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-uptime}:${POSTGRES_PASSWORD:-uptime}@db:5432/${POSTGRES_DB:-uptime}
+      PGHOST: db
+      POSTGRES_USER: ${POSTGRES_USER:-uptime}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uptime}
+      POSTGRES_DB: ${POSTGRES_DB:-uptime}
       ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
     depends_on:
       db:
@@ -30,7 +33,10 @@ services:
   api:
     build: ./api
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-uptime}:${POSTGRES_PASSWORD:-uptime}@db:5432/${POSTGRES_DB:-uptime}
+      PGHOST: db
+      POSTGRES_USER: ${POSTGRES_USER:-uptime}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uptime}
+      POSTGRES_DB: ${POSTGRES_DB:-uptime}
       ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
       API_KEY: ${API_KEY:-}
     ports:

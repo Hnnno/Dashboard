@@ -14,9 +14,9 @@ import psycopg
 from apscheduler.schedulers.blocking import BlockingScheduler
 from psycopg.rows import dict_row
 
-from urls import UrlNotAllowed, assert_url_allowed
+from urls import UrlNotAllowed, database_url, pinned_request, resolve_connect_target
 
-DATABASE_URL = os.environ["DATABASE_URL"]
+DATABASE_URL = database_url()
 TICK_SECONDS = int(os.getenv("TICK_SECONDS", "10"))
 MAX_WORKERS = int(os.getenv("MAX_WORKERS", "16"))
 SSL_TTL = 6 * 3600  # el certificado casi no cambia: se relee cada 6 h
@@ -61,13 +61,13 @@ def check_http(url: str, timeout: float) -> tuple[int | None, float | None, str 
         with httpx.Client(timeout=timeout, follow_redirects=False,
                           headers={"User-Agent": USER_AGENT}) as client:
             for _ in range(MAX_REDIRECTS + 1):
-                assert_url_allowed(current)
-                with client.stream("GET", current) as resp:
+                pinned, extra_headers, extensions = pinned_request(current)
+                with client.stream("GET", pinned, headers=extra_headers, extensions=extensions) as resp:
                     if resp.is_redirect:
                         location = resp.headers.get("location")
                         if not location:
                             return resp.status_code, (time.perf_counter() - start) * 1000, "Redirect without Location"
-                        current = urljoin(str(resp.url), location)
+                        current = urljoin(current, location)
                         continue
                     ttfb = (time.perf_counter() - start) * 1000
                     return resp.status_code, ttfb, None
@@ -91,10 +91,10 @@ def ssl_expiry(url: str, timeout: float) -> datetime | None:
 
     expires = None
     try:
-        assert_url_allowed(url)
+        hostname, ip, port = resolve_connect_target(url)
         ctx = ssl.create_default_context()
-        with socket.create_connection((host, port), timeout=timeout) as sock:
-            with ctx.wrap_socket(sock, server_hostname=host) as tls:
+        with socket.create_connection((ip, port), timeout=timeout) as sock:
+            with ctx.wrap_socket(sock, server_hostname=hostname) as tls:
                 cert = tls.getpeercert()
         expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notAfter"]), tz=timezone.utc)
     except (OSError, ssl.SSLError, KeyError, ValueError, UrlNotAllowed) as exc:

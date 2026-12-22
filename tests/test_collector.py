@@ -13,7 +13,7 @@ SRC = {
 
 
 def test_check_http_records_invalid_url(monkeypatch):
-    monkeypatch.setattr(collector, "assert_url_allowed", lambda _url: None)
+    monkeypatch.setattr(collector, "pinned_request", lambda url: (url, {}, {}))
     status, ttfb, error = collector.check_http("http://example.com:abc", 1)
     assert status is None
     assert ttfb is None
@@ -22,7 +22,7 @@ def test_check_http_records_invalid_url(monkeypatch):
 
 
 def test_check_http_catches_unexpected_errors(monkeypatch):
-    monkeypatch.setattr(collector, "assert_url_allowed", lambda _url: None)
+    monkeypatch.setattr(collector, "pinned_request", lambda url: (url, {}, {}))
 
     class BoomClient:
         def __init__(self, *args, **kwargs):
