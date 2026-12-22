@@ -74,6 +74,7 @@ body {
 .row.up { border-left-color: var(--up); }
 .row.slow { border-left-color: var(--slow); }
 .row.down { border-left-color: var(--down); }
+.row.stale { border-left-color: var(--muted); }
 
 .c-name { display: block; min-width: 0; }
 .name { display: block; font-size: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -81,6 +82,7 @@ body {
 .state.up { color: var(--up); }
 .state.slow { color: var(--slow); }
 .state.down { color: var(--down); }
+.state.stale { color: var(--muted); }
 
 .num { font-family: var(--font-display), sans-serif; font-size: 26px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .num.slow { color: var(--slow); }

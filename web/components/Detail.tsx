@@ -13,7 +13,7 @@ const RANGES = [
 
 export default function Detail({ service, onDelete }: { service: ServiceStatus; onDelete: () => void }) {
   const [hours, setHours] = useState(24);
-  const { data } = useSWR<Point[]>(`/api/sources/${service.id}/checks?hours=${hours}`, fetcher, {
+  const { data, error, isLoading } = useSWR<Point[]>(`/api/sources/${service.id}/checks?hours=${hours}`, fetcher, {
     refreshInterval: 15_000,
   });
 
@@ -48,7 +48,11 @@ export default function Detail({ service, onDelete }: { service: ServiceStatus; 
       {service.error && <p className="error-line">Último error: {service.error}</p>}
 
       <div className="chart">
-        {points.length === 0 ? (
+        {isLoading && !data ? (
+          <p className="empty">Cargando comprobaciones…</p>
+        ) : error && !data ? (
+          <p className="empty">No se pudieron cargar las comprobaciones de este rango.</p>
+        ) : points.length === 0 ? (
           <p className="empty">Todavía no hay comprobaciones en este rango.</p>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
@@ -68,6 +72,7 @@ export default function Detail({ service, onDelete }: { service: ServiceStatus; 
           </ResponsiveContainer>
         )}
       </div>
+      {error && data && <p className="legend">No se pudo actualizar el gráfico. Los puntos pueden estar desactualizados.</p>}
       <p className="legend">Las líneas rojas marcan intervalos con caídas.</p>
 
       <button type="button" className="btn danger" onClick={onDelete}>
