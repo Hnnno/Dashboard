@@ -14,7 +14,7 @@ import psycopg
 from apscheduler.schedulers.blocking import BlockingScheduler
 from psycopg.rows import dict_row
 
-from urls import UrlNotAllowed, database_url, pinned_request, resolve_connect_target
+from urls import UrlNotAllowed, database_url, pinned_request, resolve_connect_targets
 
 DATABASE_URL = database_url()
 TICK_SECONDS = int(os.getenv("TICK_SECONDS", "10"))
@@ -56,22 +56,40 @@ def check_http(url: str, timeout: float) -> tuple[int | None, float | None, str 
     e incluye DNS, conexión TCP y handshake TLS (y redirecciones, si las hay)."""
     start = time.perf_counter()
     current = url
+    last_error: Exception | None = None
     try:
-        # Cliente nuevo en cada chequeo: sin conexiones reutilizadas, la latencia es la real.
-        with httpx.Client(timeout=timeout, follow_redirects=False,
-                          headers={"User-Agent": USER_AGENT}) as client:
-            for _ in range(MAX_REDIRECTS + 1):
-                pinned, extra_headers, extensions = pinned_request(current)
-                with client.stream("GET", pinned, headers=extra_headers, extensions=extensions) as resp:
-                    if resp.is_redirect:
-                        location = resp.headers.get("location")
-                        if not location:
-                            return resp.status_code, (time.perf_counter() - start) * 1000, "Redirect without Location"
-                        current = urljoin(current, location)
-                        continue
-                    ttfb = (time.perf_counter() - start) * 1000
-                    return resp.status_code, ttfb, None
-            return None, None, "TooManyRedirects"
+        for _ in range(MAX_REDIRECTS + 1):
+            _hostname, ips, _port = resolve_connect_targets(current)
+            hop_done = False
+            for ip in ips:
+                pinned, extra_headers, extensions = pinned_request(current, ip=ip)
+                # Cliente nuevo por salto e IP: el pool no reutiliza TLS de otro Host/SNI.
+                try:
+                    with httpx.Client(
+                        timeout=timeout,
+                        follow_redirects=False,
+                        headers={"User-Agent": USER_AGENT},
+                        limits=httpx.Limits(max_keepalive_connections=0),
+                    ) as client:
+                        with client.stream("GET", pinned, headers=extra_headers, extensions=extensions) as resp:
+                            if resp.is_redirect:
+                                location = resp.headers.get("location")
+                                if not location:
+                                    return resp.status_code, (time.perf_counter() - start) * 1000, "Redirect without Location"
+                                current = urljoin(current, location)
+                                hop_done = True
+                                break
+                            ttfb = (time.perf_counter() - start) * 1000
+                            return resp.status_code, ttfb, None
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    last_error = exc
+                    continue
+            if hop_done:
+                continue
+            if last_error is not None:
+                raise last_error
+            return None, None, "sin respuesta"
+        return None, None, "TooManyRedirects"
     except UrlNotAllowed as exc:
         return None, None, str(exc)[:300]
     except Exception as exc:
@@ -91,12 +109,21 @@ def ssl_expiry(url: str, timeout: float) -> datetime | None:
 
     expires = None
     try:
-        hostname, ip, port = resolve_connect_target(url)
+        hostname, ips, port = resolve_connect_targets(url)
         ctx = ssl.create_default_context()
-        with socket.create_connection((ip, port), timeout=timeout) as sock:
-            with ctx.wrap_socket(sock, server_hostname=hostname) as tls:
-                cert = tls.getpeercert()
-        expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notAfter"]), tz=timezone.utc)
+        last_exc: Exception | None = None
+        for ip in ips:
+            try:
+                with socket.create_connection((ip, port), timeout=timeout) as sock:
+                    with ctx.wrap_socket(sock, server_hostname=hostname) as tls:
+                        cert = tls.getpeercert()
+                expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notAfter"]), tz=timezone.utc)
+                last_exc = None
+                break
+            except (OSError, ssl.SSLError) as exc:
+                last_exc = exc
+        if expires is None and last_exc is not None:
+            raise last_exc
     except (OSError, ssl.SSLError, KeyError, ValueError, UrlNotAllowed) as exc:
         log.warning("No se pudo leer el certificado de %s: %s", host, exc)
     _ssl_cache[key] = (time.time(), expires)

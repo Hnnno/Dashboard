@@ -30,6 +30,15 @@ def database_url() -> str:
     return f"postgresql://{user}:{password}@{host}:{port}/{dbname}"
 
 
+def ascii_hostname(hostname: str) -> str:
+    """Host en ASCII: IPs sin cambio, nombres Unicode a IDNA/punycode."""
+    try:
+        ipaddress.ip_address(hostname)
+        return hostname
+    except ValueError:
+        return hostname.encode("idna").decode("ascii")
+
+
 def _host_for_netloc(hostname: str) -> str:
     try:
         if ipaddress.ip_address(hostname).version == 6:
@@ -48,6 +57,7 @@ def normalize_url(url: str) -> str:
     hostname = (parts.hostname or "").lower()
     if not scheme or not hostname:
         return raw
+    hostname = ascii_hostname(hostname)
 
     default_port = 443 if scheme == "https" else 80 if scheme == "http" else None
     port = parts.port
@@ -130,40 +140,50 @@ def assert_url_allowed(url: str) -> None:
             raise UrlNotAllowed("La URL apunta a una dirección privada o reservada")
 
 
-def resolve_connect_target(url: str) -> tuple[str, str, int]:
-    """Resuelve y valida el destino; devuelve (hostname, ip, puerto) para conectar a la IP."""
+def resolve_connect_targets(url: str) -> tuple[str, list[str], int]:
+    """Resuelve y valida el destino; devuelve (hostname ASCII, IPs, puerto)."""
     parts = urlparse(url)
     scheme = (parts.scheme or "").lower()
     hostname = parts.hostname
     if scheme not in ALLOWED_SCHEMES or not hostname:
         raise UrlNotAllowed("Solo se permiten URLs http:// o https://")
+    hostname = ascii_hostname(hostname)
     port = parts.port or (443 if scheme == "https" else 80)
 
     if allow_private_urls():
         try:
             ipaddress.ip_address(hostname)
-            return hostname, hostname, port
+            return hostname, [hostname], port
         except ValueError:
-            return hostname, resolve_host_ips(hostname)[0], port
+            return hostname, resolve_host_ips(hostname), port
 
     assert_url_allowed(url)
     try:
         ipaddress.ip_address(hostname)
-        return hostname, hostname, port
+        return hostname, [hostname], port
     except ValueError:
         ips = resolve_host_ips(hostname)
         for ip in ips:
             if is_blocked_ip(ip):
                 raise UrlNotAllowed("La URL apunta a una dirección privada o reservada")
-        return hostname, ips[0], port
+        return hostname, ips, port
 
 
-def pinned_request(url: str) -> tuple[str, dict[str, str], dict[str, str]]:
-    """URL con la IP ya resuelta, más Host/SNI del nombre original."""
-    hostname, ip, port = resolve_connect_target(url)
+def resolve_connect_target(url: str) -> tuple[str, str, int]:
+    """Compatibilidad: primera IP resuelta."""
+    hostname, ips, port = resolve_connect_targets(url)
+    return hostname, ips[0], port
+
+
+def pinned_request(url: str, ip: str | None = None) -> tuple[str, dict[str, str], dict[str, str]]:
+    """URL con la IP ya resuelta, más Host/SNI del nombre original en ASCII."""
+    hostname, ips, port = resolve_connect_targets(url)
+    chosen = ip or ips[0]
+    if chosen not in ips:
+        raise UrlNotAllowed("La IP no pertenece al destino resuelto")
     parts = urlparse(url)
     scheme = (parts.scheme or "").lower()
-    ip_host = _host_for_netloc(ip)
+    ip_host = _host_for_netloc(chosen)
     default_port = 443 if scheme == "https" else 80
     netloc = ip_host if port == default_port else f"{ip_host}:{port}"
     if parts.username:

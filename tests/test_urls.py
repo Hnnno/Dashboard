@@ -43,6 +43,12 @@ def test_normalize_keeps_ipv6_brackets(urls):
 
 
 @pytest.mark.parametrize("urls", [api_urls, etl_urls], ids=["api", "etl"])
+def test_normalize_idna_encodes_unicode_hostname(urls):
+    assert urls.normalize_url("https://exämple.com/") == "https://xn--exmple-cua.com"
+    assert urls.ascii_hostname("münchen.de") == "xn--mnchen-3ya.de"
+
+
+@pytest.mark.parametrize("urls", [api_urls, etl_urls], ids=["api", "etl"])
 def test_same_monitor_url_treats_legacy_trailing_slash_as_duplicate(urls):
     assert urls.same_monitor_url("https://example.com", "https://example.com/")
     assert urls.same_monitor_url("https://API.GitHub.com/", "https://api.github.com")
@@ -120,6 +126,28 @@ def test_pinned_request_uses_resolved_ip(urls, monkeypatch):
     assert pinned == "https://8.8.8.8/status"
     assert headers["Host"] == "public.example"
     assert extensions["sni_hostname"] == "public.example"
+
+
+@pytest.mark.parametrize("urls", [api_urls, etl_urls], ids=["api", "etl"])
+def test_resolve_connect_targets_returns_every_address(urls, monkeypatch):
+    monkeypatch.delenv("ALLOW_PRIVATE_URLS", raising=False)
+
+    def fake_getaddrinfo(host, _port):
+        return [
+            (0, 0, 0, "", ("8.8.8.8", 0)),
+            (0, 0, 0, "", ("1.1.1.1", 0)),
+        ]
+
+    monkeypatch.setattr(urls.socket, "getaddrinfo", fake_getaddrinfo)
+    hostname, ips, port = urls.resolve_connect_targets("https://public.example/status")
+    assert hostname == "public.example"
+    assert ips == ["8.8.8.8", "1.1.1.1"]
+    assert port == 443
+    pinned, headers, extensions = urls.pinned_request("https://exämple.com/status", ip="1.1.1.1")
+    # chosen IP must belong to the resolved set; monkeypatch returns 8.8.8.8 and 1.1.1.1 for any host
+    assert pinned == "https://1.1.1.1/status"
+    assert headers["Host"] == "xn--exmple-cua.com"
+    assert extensions["sni_hostname"] == "xn--exmple-cua.com"
 
 
 @pytest.mark.parametrize("urls", [api_urls, etl_urls], ids=["api", "etl"])
