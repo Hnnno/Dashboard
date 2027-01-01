@@ -175,4 +175,6 @@ def source_checks(source_id: int, hours: int = Query(24, ge=1, le=720)):
     """Serie temporal agregada en ~300 puntos como máximo."""
     bucket = max(15, math.ceil(hours * 3600 / 300))
     with pool.connection() as conn:
+        if conn.execute("SELECT 1 FROM sources WHERE id = %s", (source_id,)).fetchone() is None:
+            raise HTTPException(404, "Fuente no encontrada")
         return conn.execute(SERIES_SQL, {"b": bucket, "id": source_id, "h": hours}).fetchall()
