@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 # main crea el pool al importar; conftest ya definió DATABASE_URL.
 import main
-from main import SourceIn, _mark_stale, create_source, require_api_key
+from main import SourceIn, _mark_stale, create_source, require_api_key, source_checks
 from urls import normalize_url
 
 
@@ -80,3 +80,86 @@ def test_create_source_rejects_private_url_without_db(monkeypatch):
         create_source(body)
     assert exc.value.status_code == 400
     assert "privada" in exc.value.detail or "reservada" in exc.value.detail
+
+
+class _FakeResult:
+    def __init__(self, row=None, rows=None):
+        self._row = row
+        self._rows = [] if rows is None else rows
+
+    def fetchone(self):
+        return self._row
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConn:
+    def __init__(self, exists, series):
+        self.exists = exists
+        self.series = series
+        self.queries = []
+
+    def execute(self, sql, params=None):
+        self.queries.append((sql, params))
+        if "FROM sources" in sql:
+            return _FakeResult(row=(1,) if self.exists else None)
+        return _FakeResult(rows=self.series)
+
+
+class _FakePool:
+    def __init__(self, conn):
+        self.conn = conn
+        self.connections = 0
+
+    def connection(self):
+        self.connections += 1
+        conn = self.conn
+
+        class _CM:
+            def __enter__(self_inner):
+                return conn
+
+            def __exit__(self_inner, *args):
+                return False
+
+        return _CM()
+
+
+def test_source_checks_404_when_source_missing(monkeypatch):
+    conn = _FakeConn(exists=False, series=[{"ts": "should-not-run"}])
+    pool = _FakePool(conn)
+    monkeypatch.setattr(main, "pool", pool)
+
+    with pytest.raises(HTTPException) as exc:
+        source_checks(999, hours=24)
+
+    assert exc.value.status_code == 404
+    assert exc.value.detail == "Fuente no encontrada"
+    assert pool.connections == 1
+    assert len(conn.queries) == 1
+    assert "FROM sources" in conn.queries[0][0]
+    assert conn.queries[0][1] == (999,)
+
+
+def test_source_checks_returns_series_for_existing_source(monkeypatch):
+    series = [{"ts": "2026-01-01T00:00:00+00:00", "ttfb_ms": 42.0, "is_up": True, "checks": 3}]
+    conn = _FakeConn(exists=True, series=series)
+    pool = _FakePool(conn)
+    monkeypatch.setattr(main, "pool", pool)
+
+    assert source_checks(7, hours=24) == series
+    assert pool.connections == 1
+    assert len(conn.queries) == 2
+    assert "FROM sources" in conn.queries[0][0]
+    assert conn.queries[1][1]["id"] == 7
+
+
+def test_source_checks_returns_empty_list_when_existing_source_has_no_checks(monkeypatch):
+    conn = _FakeConn(exists=True, series=[])
+    pool = _FakePool(conn)
+    monkeypatch.setattr(main, "pool", pool)
+
+    assert source_checks(7, hours=24) == []
+    assert pool.connections == 1
+    assert len(conn.queries) == 2
